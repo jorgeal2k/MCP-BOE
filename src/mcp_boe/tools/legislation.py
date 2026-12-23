@@ -1161,19 +1161,37 @@ class LegislationTools:
                 text=f"Error interno: {str(e)}"
             )]
 
+    def _extract_relation_refs(self, analysis_data: Dict[str, Any], direction: str) -> List[Dict[str, Any]]:
+        """Extrae referencias individuales tanto del formato BOE como del formato plano."""
+        referencias = analysis_data.get('referencias') or {}
+        groups = referencias.get(direction) or []
+        if isinstance(groups, dict):
+            groups = [groups]
+        key = 'anterior' if direction == 'anteriores' else 'posterior'
+        refs = []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            entries = group.get(key, group)
+            if isinstance(entries, dict):
+                entries = [entries]
+            if isinstance(entries, list):
+                refs.extend(entry for entry in entries if isinstance(entry, dict))
+        return refs
+
     def _format_law_relations(self, analysis_data: Dict[str, Any], law_id: str, relation_type: str) -> str:
         """Formatea las relaciones de una norma."""
         output = []
         output.append(f"# 🔗 Normas relacionadas con `{law_id}`")
         output.append("")
 
-        referencias = analysis_data.get('referencias', {})
-        anteriores = referencias.get('anteriores', [])
-        posteriores = referencias.get('posteriores', [])
+        anteriores = self._extract_relation_refs(analysis_data, 'anteriores')
+        posteriores = self._extract_relation_refs(analysis_data, 'posteriores')
 
         if not anteriores and not posteriores:
             return f"No se encontraron normas relacionadas con `{law_id}`."
 
+        total_shown = 0
         # Referencias anteriores (normas que esta norma afecta)
         if relation_type in ['all', 'modifies', 'derogates'] and anteriores:
             output.append("## 📖 Normas anteriores afectadas por esta norma")
@@ -1194,6 +1212,7 @@ class LegislationTools:
                 output.append(f"- **{rel_text}:** `{id_norma}`")
                 output.append(f"  - {descripcion}")
                 output.append("")
+                total_shown += 1
 
         # Referencias posteriores (normas que afectan a esta norma)  
         if relation_type in ['all', 'modified_by', 'derogated_by'] and posteriores:
@@ -1215,8 +1234,9 @@ class LegislationTools:
                 output.append(f"- **{rel_text}:** `{id_norma}`")
                 output.append(f"  - {descripcion}")
                 output.append("")
+                total_shown += 1
 
-        if len(output) <= 2:  # Solo el título
+        if total_shown == 0:
             return f"No se encontraron normas del tipo '{relation_type}' relacionadas con `{law_id}`."
 
         output.append("---")
@@ -1671,9 +1691,8 @@ class LegislationTools:
         """Formatea las relaciones de la norma agrupadas por categoría."""
         output = [f"# 🔗 Normas relacionadas con `{law_id}`", ""]
 
-        referencias = analysis_data.get('referencias', {})
-        anteriores = referencias.get('anteriores', [])
-        posteriores = referencias.get('posteriores', [])
+        anteriores = self._extract_relation_refs(analysis_data, 'anteriores')
+        posteriores = self._extract_relation_refs(analysis_data, 'posteriores')
 
         all_refs = [
             {'dir': 'anterior', **ref} for ref in anteriores

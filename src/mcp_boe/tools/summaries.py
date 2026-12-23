@@ -325,6 +325,15 @@ class SummaryTools:
 
         except APIError as e:
             logger.error(f"Error de API obteniendo sumario BOE {date}: {e}")
+            if e.codigo == 404:
+                return [TextContent(
+                    type="text",
+                    text=(
+                        f"La API del BOE no encontró el sumario para la fecha {date} (HTTP 404). "
+                        "Puede que aún no se haya publicado o que no exista una edición para ese día. "
+                        "Pruebe otra fecha o vuelva a consultarlo más tarde."
+                    )
+                )]
             return [TextContent(
                 type="text",
                 text=f"Error accediendo al sumario del BOE: {e.mensaje}"
@@ -870,6 +879,7 @@ class SummaryTools:
             diarios = [diarios]
 
         total_docs = 0
+        items_shown = 0
         for diario in diarios:
             numero_diario = diario.get('numero', 'N/A')
             output.append(f"**Número de diario:** {numero_diario}")
@@ -888,7 +898,6 @@ class SummaryTools:
             if not isinstance(secciones, list):
                 secciones = [secciones]
 
-            items_shown = 0
             for seccion in secciones:
                 seccion_codigo = seccion.get('codigo', '')
                 seccion_nombre = seccion.get('nombre', f'Sección {seccion_codigo}')
@@ -911,23 +920,22 @@ class SummaryTools:
                         continue
 
                     # Procesar documentos del departamento
-                    dept_items = self._process_department_items(
+                    remaining = max(0, max_items - items_shown)
+                    dept_items, dept_count = self._process_department_items(
                         departamento, 
                         dept_nombre, 
-                        include_pdf_links
+                        include_pdf_links,
+                        remaining
                     )
-                    
-                    if dept_items and items_shown < max_items:
-                        section_items.extend(dept_items[:max_items - items_shown])
-                        items_shown += len(dept_items[:max_items - items_shown])
+                    total_docs += dept_count
+                    items_shown += min(dept_count, remaining)
+                    section_items.extend(dept_items)
 
                 if section_items:
                     output.append(f"## {seccion_nombre}")
                     output.append("")
                     output.extend(section_items)
                     output.append("")
-
-                total_docs += len(section_items)
 
         if total_docs == 0:
             if section_filter != 'all':
@@ -938,9 +946,9 @@ class SummaryTools:
                 output.append("No se encontraron documentos en este BOE.")
         else:
             output.append("---")
-            output.append(f"**Total mostrado:** {min(total_docs, max_items)} documento(s)")
-            if total_docs > max_items:
-                output.append(f"*(Se omitieron {total_docs - max_items} documentos adicionales)*")
+            output.append(f"**Total mostrado:** {items_shown} documento(s)")
+            if total_docs > items_shown:
+                output.append(f"*(Se omitieron {total_docs - items_shown} documentos adicionales)*")
 
         return "\n".join(output)
 
@@ -948,9 +956,10 @@ class SummaryTools:
         self, 
         departamento: Dict[str, Any], 
         dept_nombre: str,
-        include_pdf_links: bool
-    ) -> List[str]:
-        """Procesa los documentos de un departamento."""
+        include_pdf_links: bool,
+        max_items: int
+    ) -> tuple[List[str], int]:
+        """Formatea hasta max_items documentos y devuelve el total disponible."""
         items = []
         
         # Documentos directos del departamento
@@ -971,16 +980,16 @@ class SummaryTools:
                 epi_items = [epi_items] if epi_items else []
             
             for item in epi_items:
-                item['_epigrafe'] = epigrafe_nombre
-                epigrafe_items.append(item)
+                epigrafe_items.append({**item, '_epigrafe': epigrafe_nombre})
 
         all_items = direct_items + epigrafe_items
+        selected_items = all_items[:max_items]
 
-        if all_items:
+        if selected_items:
             items.append(f"### {dept_nombre}")
             items.append("")
 
-            for item in all_items:
+            for item in selected_items:
                 titulo = item.get('titulo', 'Sin título')
                 identificador = item.get('identificador', 'N/A')
                 epigrafe_name = item.get('_epigrafe')
@@ -1003,7 +1012,7 @@ class SummaryTools:
                 
                 items.append("")
 
-        return items
+        return items, len(all_items)
 
     async def get_borme_summary(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """
